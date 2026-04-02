@@ -16,6 +16,5 @@ go run .
 ## Dependencies
 
 - `github.com/iceisfun/gopretext` -- text preparation and layout
-- `github.com/fogleman/gg` -- 2D rendering to PNG
-- `golang.org/x/image/font/opentype` -- OpenType font face
+- `github.com/iceisfun/gocanvas` -- 2D rendering to PNG
 - `golang.org/x/image/font/gofont/goregular` -- Go Regular font data
