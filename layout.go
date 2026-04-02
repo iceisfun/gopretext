@@ -3,9 +3,23 @@ package gopretext
 import (
 	"math"
 	"strings"
+	"sync"
 
 	"github.com/rivo/uniseg"
 )
+
+var graphemeCachePool = sync.Pool{
+	New: func() any { return make(map[int][]string, 16) },
+}
+
+func getPooledGraphemeCache() map[int][]string {
+	return graphemeCachePool.Get().(map[int][]string)
+}
+
+func returnGraphemeCache(cache map[int][]string) {
+	clear(cache)
+	graphemeCachePool.Put(cache)
+}
 
 // Prepare segments text via word segmentation, measures each segment with
 // the engine's measurer, and returns an opaque PreparedText for fast relayout.
@@ -50,7 +64,8 @@ func (e *Engine) LayoutWithLines(p *PreparedTextWithSegments, maxWidth, lineHeig
 		return LayoutLinesResult{LineCount: 0, Height: 0, Lines: lines}
 	}
 
-	graphemeCache := make(map[int][]string)
+	graphemeCache := getPooledGraphemeCache()
+	defer returnGraphemeCache(graphemeCache)
 	lineCount := walkPreparedLines(&p.PreparedText, maxWidth, e.profile, func(line internalLayoutLine) {
 		lines = append(lines, materializeLayoutLine(p, graphemeCache, line))
 	})
@@ -69,7 +84,8 @@ func (e *Engine) LayoutNextLine(p *PreparedTextWithSegments, start LayoutCursor,
 	if line == nil {
 		return nil
 	}
-	graphemeCache := make(map[int][]string)
+	graphemeCache := getPooledGraphemeCache()
+	defer returnGraphemeCache(graphemeCache)
 	result := materializeLayoutLine(p, graphemeCache, *line)
 	return &result
 }
@@ -188,7 +204,7 @@ func (e *Engine) measureAnalysisResult(analysis textAnalysis, font string, inclu
 		segMetrics := e.getSegmentMetrics(segText, font, cache)
 
 		if segKind == KindText && segMetrics.containsCJK {
-			unitText := ""
+			var unitBuf strings.Builder
 			unitStart := 0
 
 			remaining := segText
@@ -197,14 +213,15 @@ func (e *Engine) measureAnalysisResult(analysis textAnalysis, font string, inclu
 				grapheme, rest, _, _ := uniseg.FirstGraphemeClusterInString(remaining, -1)
 				graphemeByteStart := graphemeOffset
 
-				if unitText == "" {
-					unitText = grapheme
+				if unitBuf.Len() == 0 {
+					unitBuf.WriteString(grapheme)
 					unitStart = graphemeByteStart
 					remaining = rest
 					graphemeOffset += len(grapheme)
 					continue
 				}
 
+				unitText := unitBuf.String()
 				firstRune := firstRuneOf(grapheme)
 				if KinsokuEnd[firstRuneOf(unitText)] ||
 					KinsokuStart[firstRune] ||
@@ -212,7 +229,7 @@ func (e *Engine) measureAnalysisResult(analysis textAnalysis, font string, inclu
 					(e.profile.CarryCJKAfterClosingQuote &&
 						IsCJK(firstRune) &&
 						EndsWithClosingQuote(unitText)) {
-					unitText += grapheme
+					unitBuf.WriteString(grapheme)
 					remaining = rest
 					graphemeOffset += len(grapheme)
 					continue
@@ -222,13 +239,15 @@ func (e *Engine) measureAnalysisResult(analysis textAnalysis, font string, inclu
 				w := unitMetrics.width
 				pushMeasuredSegment(unitText, w, w, w, KindText, segStart+unitStart, nil, nil)
 
-				unitText = grapheme
+				unitBuf.Reset()
+				unitBuf.WriteString(grapheme)
 				unitStart = graphemeByteStart
 				remaining = rest
 				graphemeOffset += len(grapheme)
 			}
 
-			if unitText != "" {
+			if unitBuf.Len() > 0 {
+				unitText := unitBuf.String()
 				unitMetrics := e.getSegmentMetrics(unitText, font, cache)
 				w := unitMetrics.width
 				pushMeasuredSegment(unitText, w, w, w, KindText, segStart+unitStart, nil, nil)
@@ -357,11 +376,11 @@ func getSegmentGraphemePrefixWidths(seg string, metrics *segmentMetrics, font st
 	}
 	var prefixWidths []float64
 	remaining := seg
-	prefix := ""
+	var prefixBuf strings.Builder
 	for len(remaining) > 0 {
 		grapheme, rest, _, _ := uniseg.FirstGraphemeClusterInString(remaining, -1)
-		prefix += grapheme
-		pm := e.getSegmentMetrics(prefix, font, cache)
+		prefixBuf.WriteString(grapheme)
+		pm := e.getSegmentMetrics(prefixBuf.String(), font, cache)
 		prefixWidths = append(prefixWidths, pm.width)
 		remaining = rest
 	}

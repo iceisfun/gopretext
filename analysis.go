@@ -865,10 +865,12 @@ func segmentIsWordLike(segment string) bool {
 // ---------------------------------------------------------------------------
 
 func buildMergedSegmentation(normalized string, profile analysisProfile, wsp whiteSpaceProfile) mergedSegmentation {
-	var mergedTexts []string
-	var mergedWordLike []bool
-	var mergedKinds []SegmentBreakKind
-	var mergedStarts []int
+	// Pre-allocate with heuristic: ~1 segment per 5 bytes
+	estCap := len(normalized)/5 + 4
+	mergedTexts := make([]string, 0, estCap)
+	mergedWordLike := make([]bool, 0, estCap)
+	mergedKinds := make([]SegmentBreakKind, 0, estCap)
+	mergedStarts := make([]int, 0, estCap)
 	mergedLen := 0
 
 	// Word segmentation using uniseg
