@@ -21,8 +21,13 @@ func returnGraphemeCache(cache map[int][]string) {
 	graphemeCachePool.Put(cache)
 }
 
-// Prepare segments text via word segmentation, measures each segment with
-// the engine's measurer, and returns an opaque PreparedText for fast relayout.
+// Prepare analyzes and measures text in a two-phase pipeline: first it segments
+// the text using Unicode word boundaries and applies script-aware preprocessing
+// rules, then it measures each segment with the engine's TextMeasurer. The
+// returned PreparedText is an opaque handle that can be passed to Layout any
+// number of times at different widths without re-measuring. The font parameter
+// is a CSS-style font string (e.g. "16px sans-serif") forwarded to the measurer.
+// Use PrepareOptions to select a non-default white-space mode such as pre-wrap.
 func (e *Engine) Prepare(text, font string, opts ...PrepareOptions) *PreparedText {
 	ws := WhiteSpaceNormal
 	if len(opts) > 0 && opts[0].WhiteSpace != "" {
@@ -34,7 +39,11 @@ func (e *Engine) Prepare(text, font string, opts ...PrepareOptions) *PreparedTex
 	return e.measureAnalysisResult(analysis, font, false)
 }
 
-// PrepareWithSegments is the rich variant that exposes the segment text array.
+// PrepareWithSegments performs the same two-phase analysis and measurement as
+// Prepare but returns a PreparedTextWithSegments that also exposes the segment
+// text array. Use this variant when you need line text materialization
+// (LayoutWithLines, LayoutNextLine), geometry walking (WalkLineRanges),
+// or custom rendering that reads segment-level data.
 func (e *Engine) PrepareWithSegments(text, font string, opts ...PrepareOptions) *PreparedTextWithSegments {
 	ws := WhiteSpaceNormal
 	if len(opts) > 0 && opts[0].WhiteSpace != "" {
@@ -50,14 +59,21 @@ func (e *Engine) PrepareWithSegments(text, font string, opts ...PrepareOptions) 
 	}
 }
 
-// Layout computes line count and height from prepared text at the given width.
-// Pure arithmetic — no measurement calls.
+// Layout computes the line count and total block height for prepared text at
+// the given column width and line height. It is the resize hot path: pure
+// arithmetic over pre-measured segment widths with no DOM reads, canvas calls,
+// string work, or heap allocations. Call it as often as needed when the
+// available width changes.
 func (e *Engine) Layout(p *PreparedText, maxWidth, lineHeight float64) LayoutResult {
 	lineCount := countPreparedLines(p, maxWidth, e.profile)
 	return LayoutResult{LineCount: lineCount, Height: float64(lineCount) * lineHeight}
 }
 
-// LayoutWithLines returns per-line text and widths alongside the aggregate result.
+// LayoutWithLines materializes every line's text string, measured width, and
+// boundary cursors alongside the aggregate line count and height. It requires a
+// PreparedTextWithSegments (from PrepareWithSegments) because line text is
+// reconstructed from the segment array. Use Layout instead when only the line
+// count and height are needed.
 func (e *Engine) LayoutWithLines(p *PreparedTextWithSegments, maxWidth, lineHeight float64) LayoutLinesResult {
 	var lines []LayoutLine
 	if len(p.widths) == 0 {
@@ -78,7 +94,11 @@ func (e *Engine) LayoutWithLines(p *PreparedTextWithSegments, maxWidth, lineHeig
 }
 
 // LayoutNextLine returns the next line starting from the given cursor, or nil
-// at end-of-text. Use this for streaming or variable-width layout.
+// when the text is exhausted. Each call advances by one line, so callers can
+// iterate with a different maxWidth per line for variable-width or streaming
+// layout (e.g. flowing text around obstacles). Start with a zero-value
+// LayoutCursor for the first line, then pass the returned line's End cursor
+// as the start of the next call.
 func (e *Engine) LayoutNextLine(p *PreparedTextWithSegments, start LayoutCursor, maxWidth float64) *LayoutLine {
 	line := layoutNextLineRange(&p.PreparedText, start, maxWidth, e.profile)
 	if line == nil {
@@ -90,8 +110,11 @@ func (e *Engine) LayoutNextLine(p *PreparedTextWithSegments, start LayoutCursor,
 	return &result
 }
 
-// WalkLineRanges walks line geometry without materializing text. Returns total
-// line count.
+// WalkLineRanges walks every line's geometry (width and boundary cursors)
+// without materializing line text strings. The callback fn is invoked once per
+// line in order. WalkLineRanges returns the total line count. Prefer this over
+// LayoutWithLines for aggregate layout work such as shrinkwrap or hit testing
+// where the line text itself is not needed.
 func (e *Engine) WalkLineRanges(p *PreparedTextWithSegments, maxWidth float64, fn func(LayoutLineRange)) int {
 	if len(p.widths) == 0 {
 		return 0
@@ -101,7 +124,10 @@ func (e *Engine) WalkLineRanges(p *PreparedTextWithSegments, maxWidth float64, f
 	})
 }
 
-// MeasureNaturalWidth returns the intrinsic width — the widest forced line.
+// MeasureNaturalWidth returns the intrinsic (natural) width of the prepared
+// text, defined as the width of the widest line when no soft wrapping occurs.
+// This is the minimum column width at which the text fits without any
+// word-wrap breaks.
 func (e *Engine) MeasureNaturalWidth(p *PreparedTextWithSegments) float64 {
 	maxWidth := 0.0
 	e.WalkLineRanges(p, math.MaxFloat64, func(line LayoutLineRange) {

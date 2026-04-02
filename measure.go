@@ -9,12 +9,16 @@ import (
 
 // TextMeasurer measures the horizontal advance width of text segments.
 // Implementations must return consistent widths for the same (text, font)
-// pair within a single Engine's lifetime.
+// pair within a single Engine's lifetime. See FakeMeasurer for a
+// deterministic testing implementation.
 type TextMeasurer interface {
+	// MeasureText returns the advance width of text rendered in the given
+	// CSS-style font string (e.g. "16px Inter").
 	MeasureText(text string, font string) float64
 }
 
-// EngineOption configures an Engine at construction time.
+// EngineOption configures an Engine at construction time. Pass zero or more
+// options to NewEngine.
 type EngineOption func(*Engine)
 
 // WithProfile sets the engine profile for line-fitting behavior.

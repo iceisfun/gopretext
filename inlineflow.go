@@ -5,8 +5,10 @@ import (
 	"regexp"
 )
 
-// InlineFlowItem describes a single inline item (text + styling) for the
-// mixed inline runs API.
+// InlineFlowItem describes a single inline item (text and styling) for the
+// experimental mixed inline-flow API. Each item represents a run of text with
+// its own font and optional extra width (e.g. padding or border chrome).
+// This API is experimental and may change in future releases.
 type InlineFlowItem struct {
 	Text       string  // Raw text, including any leading/trailing collapsible spaces
 	Font       string  // CSS font shorthand
@@ -14,19 +16,23 @@ type InlineFlowItem struct {
 	ExtraWidth float64 // Caller-owned horizontal chrome (padding + border)
 }
 
-// PreparedInlineFlow is an opaque handle produced by Engine.PrepareInlineFlow.
+// PreparedInlineFlow is an opaque handle produced by [Engine.PrepareInlineFlow].
+// It holds pre-measured item data ready for line-by-line layout.
 type PreparedInlineFlow struct {
 	items []preparedInlineFlowItem
 }
 
-// InlineFlowCursor is a position within a prepared inline flow.
+// InlineFlowCursor is a resumable position within a prepared inline flow,
+// tracking the current item, segment, and grapheme offsets.
 type InlineFlowCursor struct {
 	ItemIndex     int
 	SegmentIndex  int
 	GraphemeIndex int
 }
 
-// InlineFlowFragment is a text slice from one item on a single line.
+// InlineFlowFragment is a laid-out text slice from one item on a single line.
+// It carries the fragment's text, its occupied width including any extra chrome,
+// and cursor positions for mapping back into the prepared item.
 type InlineFlowFragment struct {
 	ItemIndex     int          // Index into the original InlineFlowItem array
 	Text          string       // Text slice for this fragment
@@ -36,7 +42,9 @@ type InlineFlowFragment struct {
 	End           LayoutCursor // End cursor within the item's prepared text
 }
 
-// InlineFlowLine is a laid-out line of inline flow fragments.
+// InlineFlowLine is a single laid-out line produced by [Engine.LayoutNextInlineFlowLine].
+// It contains the fragments placed on this line, the total line width, and an
+// end cursor for resuming layout on the next line.
 type InlineFlowLine struct {
 	Fragments []InlineFlowFragment
 	Width     float64
@@ -94,8 +102,9 @@ func (e *Engine) getCollapsedSpaceWidth(font string, cache map[string]float64) f
 	return w
 }
 
-// PrepareInlineFlow compiles a sequence of inline items into a prepared
-// inline flow handle for layout.
+// PrepareInlineFlow compiles a sequence of [InlineFlowItem] values into a
+// [PreparedInlineFlow] handle. It collapses inter-item whitespace, measures
+// each trimmed item, and records gap widths for subsequent line layout.
 func (e *Engine) PrepareInlineFlow(items []InlineFlowItem) *PreparedInlineFlow {
 	var preparedItems []preparedInlineFlowItem
 	collapsedSpaceWidthCache := make(map[string]float64)
@@ -158,8 +167,9 @@ func (e *Engine) PrepareInlineFlow(items []InlineFlowItem) *PreparedInlineFlow {
 	return &PreparedInlineFlow{items: preparedItems}
 }
 
-// LayoutNextInlineFlowLine returns the next line of inline flow fragments,
-// or nil at end.
+// LayoutNextInlineFlowLine lays out the next line of inline flow fragments
+// within maxWidth, starting from the given cursor position. It returns nil
+// when all items have been consumed.
 func (e *Engine) LayoutNextInlineFlowLine(prepared *PreparedInlineFlow, maxWidth float64, start *InlineFlowCursor) *InlineFlowLine {
 	if start == nil {
 		start = &InlineFlowCursor{}
@@ -298,8 +308,8 @@ func (e *Engine) LayoutNextInlineFlowLine(prepared *PreparedInlineFlow, maxWidth
 	}
 }
 
-// WalkInlineFlowLines walks all lines in the inline flow, calling onLine
-// for each. Returns total line count.
+// WalkInlineFlowLines iterates over every line in the prepared inline flow,
+// calling onLine for each laid-out line. It returns the total number of lines.
 func (e *Engine) WalkInlineFlowLines(prepared *PreparedInlineFlow, maxWidth float64, onLine func(*InlineFlowLine)) int {
 	lineCount := 0
 	cursor := &InlineFlowCursor{}
@@ -315,7 +325,8 @@ func (e *Engine) WalkInlineFlowLines(prepared *PreparedInlineFlow, maxWidth floa
 	}
 }
 
-// MeasureInlineFlow returns the line count and height for the inline flow.
+// MeasureInlineFlow returns the line count and total height for the inline flow
+// laid out within maxWidth at the given lineHeight.
 func (e *Engine) MeasureInlineFlow(prepared *PreparedInlineFlow, maxWidth, lineHeight float64) LayoutResult {
 	lineCount := e.WalkInlineFlowLines(prepared, maxWidth, func(_ *InlineFlowLine) {})
 	return LayoutResult{LineCount: lineCount, Height: float64(lineCount) * lineHeight}

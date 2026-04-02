@@ -54,7 +54,9 @@ type whiteSpaceProfile struct {
 // Character sets
 // ---------------------------------------------------------------------------
 
-// KinsokuStart is the set of CJK line-start prohibited punctuation.
+// KinsokuStart is the set of CJK line-start prohibited punctuation (kinsoku shori).
+// Characters in this set must not appear at the beginning of a line; the line-breaking
+// engine merges them with the preceding grapheme to satisfy this constraint.
 var KinsokuStart = map[rune]bool{
 	'\uFF0C': true, '\uFF0E': true, '\uFF01': true, '\uFF1A': true,
 	'\uFF1B': true, '\uFF1F': true, '\u3001': true, '\u3002': true,
@@ -65,7 +67,9 @@ var KinsokuStart = map[rune]bool{
 	'\u30FD': true, '\u30FE': true,
 }
 
-// KinsokuEnd is the set of CJK line-end prohibited punctuation.
+// KinsokuEnd is the set of CJK line-end prohibited punctuation (kinsoku shori).
+// Characters in this set must not appear at the end of a line; the line-breaking
+// engine merges them with the following grapheme to satisfy this constraint.
 var KinsokuEnd = map[rune]bool{
 	'"': true, '(': true, '[': true, '{': true,
 	'\u201C': true, '\u2018': true, '\u00AB': true, '\u2039': true,
@@ -78,7 +82,9 @@ var forwardStickyGlue = map[rune]bool{
 	'\'': true, '\u2018': true,
 }
 
-// LeftStickyPunctuation is the set of punctuation that sticks to the left.
+// LeftStickyPunctuation is the set of punctuation marks that attach to the word
+// on their left. During segmentation these characters are merged into the preceding
+// word-like segment so that they do not introduce a break opportunity.
 var LeftStickyPunctuation = map[rune]bool{
 	'.': true, ',': true, '!': true, '?': true, ':': true, ';': true,
 	'\u060C': true, '\u061B': true, '\u061F': true,
@@ -190,8 +196,8 @@ func isCJKString(s string) bool {
 	return false
 }
 
-// EndsWithClosingQuote reports whether text ends with a closing quote,
-// possibly followed by left-sticky punctuation.
+// EndsWithClosingQuote reports whether text ends with a closing quote character,
+// possibly followed by one or more left-sticky punctuation marks.
 func EndsWithClosingQuote(text string) bool {
 	// Scan backwards through runes
 	for i := len(text); i > 0; {

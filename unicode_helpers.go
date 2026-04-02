@@ -2,7 +2,9 @@ package gopretext
 
 // IsCJK reports whether r is a CJK ideograph, kana, hangul, or CJK symbol
 // that should be treated as a wide character for line-breaking purposes.
-// This covers the same ranges as the TypeScript isCJK function.
+// The covered ranges include CJK Unified Ideographs and extensions A–G,
+// CJK Compatibility Ideographs, Hiragana, Katakana, Hangul Syllables,
+// CJK Symbols and Punctuation, and Halfwidth/Fullwidth Forms.
 func IsCJK(r rune) bool {
 	c := uint32(r)
 	return (c >= 0x4E00 && c <= 0x9FFF) || // CJK Unified Ideographs

@@ -267,8 +267,9 @@ func computeBidiLevels(str string) []int8 {
 	return levels
 }
 
-// computeSegmentLevels maps per-character bidi levels onto per-segment levels.
-// Returns nil if the text is entirely LTR.
+// computeSegmentLevels maps per-byte-offset bidi embedding levels onto
+// per-segment levels by sampling each segment's start position.
+// It returns nil if the text is entirely left-to-right.
 func computeSegmentLevels(normalized string, segStarts []int) []int8 {
 	bidiLevels := computeBidiLevels(normalized)
 	if bidiLevels == nil {

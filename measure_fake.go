@@ -1,8 +1,17 @@
 package gopretext
 
-// FakeMeasurer is a deterministic text measurer for testing. It replicates
-// the exact character width rules from the TypeScript test suite so that
-// all harvested test cases produce identical numeric results.
+// FakeMeasurer is a deterministic text measurer for testing.
+// It replicates the exact character-width rules from the TypeScript test suite
+// so that all harvested test cases produce identical numeric results.
+//
+// Width rules per character class (as a multiple of the parsed font size):
+//
+//   - space:       0.33×
+//   - tab:         1.32×
+//   - emoji:       1.00×
+//   - CJK/wide:    1.00×
+//   - punctuation: 0.40×
+//   - other:       0.60×
 type FakeMeasurer struct{}
 
 // MeasureText returns a deterministic width based on character class:
@@ -159,8 +168,9 @@ func isFakePunctuation(r rune) bool {
 	return false
 }
 
-// NextTabAdvance calculates the advance to the next tab stop, matching the
-// TS test helper. Exported for use in test code.
+// NextTabAdvance returns the horizontal advance needed to reach the next tab stop
+// from the current lineWidth, given the width of a single space and the tab size
+// in space units. It matches the TypeScript test helper of the same name.
 func NextTabAdvance(lineWidth, spaceWidth float64, tabSize int) float64 {
 	tabStopAdvance := spaceWidth * float64(tabSize)
 	remainder := modFloat(lineWidth, tabStopAdvance)
