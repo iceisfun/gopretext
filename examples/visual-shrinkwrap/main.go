@@ -2,56 +2,26 @@ package main
 
 import (
 	"fmt"
-	"image/color"
 	"math"
+	"os"
 
-	"github.com/fogleman/gg"
+	"github.com/iceisfun/gocanvas"
 	"github.com/iceisfun/gopretext"
-	"golang.org/x/image/font"
 	"golang.org/x/image/font/gofont/goregular"
-	"golang.org/x/image/font/opentype"
 )
 
-// GoFontMeasurer measures text using the Go Regular font via opentype.
-type GoFontMeasurer struct {
-	face font.Face
+// CanvasMeasurer implements gopretext.TextMeasurer using a gocanvas canvas.
+type CanvasMeasurer struct {
+	canvas *gocanvas.Canvas
 }
 
-func NewGoFontMeasurer(size float64) *GoFontMeasurer {
-	f, err := opentype.Parse(goregular.TTF)
-	if err != nil {
-		panic(err)
-	}
-	face, err := opentype.NewFace(f, &opentype.FaceOptions{
-		Size:    size,
-		DPI:     72,
-		Hinting: 0,
-	})
-	if err != nil {
-		panic(err)
-	}
-	return &GoFontMeasurer{face: face}
-}
-
-func (m *GoFontMeasurer) MeasureText(text string, fontStr string) float64 {
-	var width float64
-	prev := rune(-1)
-	for _, r := range text {
-		if prev >= 0 {
-			width += float64(m.face.Kern(prev, r)) / 64
-		}
-		adv, ok := m.face.GlyphAdvance(r)
-		if ok {
-			width += float64(adv) / 64
-		}
-		prev = r
-	}
-	return width
+func (m *CanvasMeasurer) MeasureText(text string, _ string) float64 {
+	return m.canvas.MeasureText(text).Width
 }
 
 type message struct {
-	text    string
-	fromMe  bool
+	text   string
+	fromMe bool
 }
 
 func main() {
@@ -74,8 +44,35 @@ func main() {
 		{"Performance is critical for this kind of library.", false},
 	}
 
+	// Write the embedded font to a temp file for gocanvas.
+	tmpFile, err := os.CreateTemp("", "goregular-*.ttf")
+	if err != nil {
+		panic(fmt.Sprintf("CreateTemp: %v", err))
+	}
+	tmpFile.Write(goregular.TTF)
+	tmpFile.Close()
+	defer os.Remove(tmpFile.Name())
+
+	f, err := gocanvas.LoadFontFile(tmpFile.Name())
+	if err != nil {
+		panic(fmt.Sprintf("LoadFontFile: %v", err))
+	}
+
+	faceText, err := f.NewFace(fontSize)
+	if err != nil {
+		panic(fmt.Sprintf("NewFace: %v", err))
+	}
+	faceAnnot, err := f.NewFace(10)
+	if err != nil {
+		panic(fmt.Sprintf("NewFace: %v", err))
+	}
+
+	// Create a measurement canvas.
+	measureCanvas := gocanvas.New(1, 1)
+	measureCanvas.SetFont(faceText)
+
 	fontStr := fmt.Sprintf("%.0fpx GoRegular", fontSize)
-	measurer := NewGoFontMeasurer(fontSize)
+	measurer := &CanvasMeasurer{canvas: measureCanvas}
 	engine := gopretext.NewEngine(measurer)
 
 	// Prepare all messages and compute shrinkwrap widths.
@@ -122,33 +119,13 @@ func main() {
 	totalH += margin - bubbleGap // remove last gap, add bottom margin
 	canvasH := totalH
 
-	// Draw.
-	dc := gg.NewContext(int(canvasW), int(canvasH))
+	c := gocanvas.New(int(canvasW), int(math.Ceil(canvasH)))
 
-	// White background.
-	dc.SetColor(color.White)
-	dc.Clear()
+	bubbleColor := gocanvas.RGB(0xe3, 0xf2, 0xfd)
+	textColor := gocanvas.RGB(0x21, 0x21, 0x21)
+	annotColor := gocanvas.RGB(0x99, 0x99, 0x99)
 
-	// Load font for drawing.
-	otFont, _ := opentype.Parse(goregular.TTF)
-	face, _ := opentype.NewFace(otFont, &opentype.FaceOptions{
-		Size:    fontSize,
-		DPI:     72,
-		Hinting: 0,
-	})
-	dc.SetFontFace(face)
-
-	annotFace, _ := opentype.NewFace(otFont, &opentype.FaceOptions{
-		Size:    10,
-		DPI:     72,
-		Hinting: 0,
-	})
-
-	bubbleColor := color.NRGBA{R: 0xe3, G: 0xf2, B: 0xfd, A: 0xff}
-	textColor := color.NRGBA{R: 0x21, G: 0x21, B: 0x21, A: 0xff}
-	annotColor := color.NRGBA{R: 0x99, G: 0x99, B: 0x99, A: 0xff}
-
-	y := margin
+	y := float64(margin)
 	for _, b := range bubbles {
 		bubbleW := b.optimalWidth + padding*2
 		bubbleH := padding*2 + float64(len(b.lines))*lineHeight
@@ -161,33 +138,36 @@ func main() {
 		}
 
 		// Draw rounded rectangle bubble.
-		dc.SetColor(bubbleColor)
-		dc.DrawRoundedRectangle(x, y, bubbleW, bubbleH, radius)
-		dc.Fill()
+		c.SetFillColor(bubbleColor)
+		c.FillRoundRect(x, y, bubbleW, bubbleH, radius)
 
 		// Draw text lines.
-		dc.SetColor(textColor)
-		dc.SetFontFace(face)
+		c.SetFillColor(textColor)
+		c.SetFont(faceText)
+		c.SetTextAlign(gocanvas.TextAlignLeft)
+		c.SetTextBaseline(gocanvas.TextBaselineAlphabetic)
 		for i, line := range b.lines {
 			tx := x + padding
 			ty := y + padding + float64(i)*lineHeight + lineHeight*0.75
-			dc.DrawString(line.Text, tx, ty)
+			c.FillText(line.Text, tx, ty)
 		}
 
 		// Annotate with shrinkwrap width.
-		dc.SetColor(annotColor)
-		dc.SetFontFace(annotFace)
+		c.SetFillColor(annotColor)
+		c.SetFont(faceAnnot)
+		c.SetTextAlign(gocanvas.TextAlignLeft)
+		c.SetTextBaseline(gocanvas.TextBaselineAlphabetic)
 		annotation := fmt.Sprintf("%.0fpx", b.optimalWidth)
 		if b.fromMe {
-			dc.DrawString(annotation, x-50, y+bubbleH/2+4)
+			c.FillText(annotation, x-50, y+bubbleH/2+4)
 		} else {
-			dc.DrawString(annotation, x+bubbleW+6, y+bubbleH/2+4)
+			c.FillText(annotation, x+bubbleW+6, y+bubbleH/2+4)
 		}
 
 		y += bubbleH + bubbleGap
 	}
 
-	if err := dc.SavePNG("shrinkwrap.png"); err != nil {
+	if err := c.SavePNG("shrinkwrap.png"); err != nil {
 		panic(err)
 	}
 	fmt.Println("Generated shrinkwrap.png")

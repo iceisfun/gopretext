@@ -2,35 +2,21 @@ package main
 
 import (
 	"fmt"
-	"image/color"
 	"math"
+	"os"
 
-	"github.com/fogleman/gg"
+	"github.com/iceisfun/gocanvas"
 	"github.com/iceisfun/gopretext"
-	"golang.org/x/image/font"
 	"golang.org/x/image/font/gofont/goregular"
-	"golang.org/x/image/font/opentype"
 )
 
-// GoFontMeasurer measures text using the Go Regular font via opentype.
-type GoFontMeasurer struct {
-	face font.Face
+// CanvasMeasurer implements gopretext.TextMeasurer using a gocanvas canvas.
+type CanvasMeasurer struct {
+	canvas *gocanvas.Canvas
 }
 
-func (m *GoFontMeasurer) MeasureText(text string, _ string) float64 {
-	var width float64
-	prev := rune(-1)
-	for _, r := range text {
-		if prev >= 0 {
-			width += float64(m.face.Kern(prev, r)) / 64
-		}
-		adv, ok := m.face.GlyphAdvance(r)
-		if ok {
-			width += float64(adv) / 64
-		}
-		prev = r
-	}
-	return width
+func (m *CanvasMeasurer) MeasureText(text string, _ string) float64 {
+	return m.canvas.MeasureText(text).Width
 }
 
 // circleIntersection returns the left and right x-edges where a horizontal
@@ -74,22 +60,38 @@ func main() {
 		"some type designers do not consider themselves typographers. Typography also may be used as an " +
 		"ornamental and decorative device, unrelated to the communication of information."
 
-	// Set up font and engine.
-	otFont, err := opentype.Parse(goregular.TTF)
+	// Write the embedded font to a temp file for gocanvas.
+	tmpFile, err := os.CreateTemp("", "goregular-*.ttf")
 	if err != nil {
-		panic(err)
+		panic(fmt.Sprintf("CreateTemp: %v", err))
 	}
-	face, err := opentype.NewFace(otFont, &opentype.FaceOptions{
-		Size:    fontSize,
-		DPI:     72,
-		Hinting: font.HintingFull,
-	})
-	if err != nil {
-		panic(err)
-	}
-	defer face.Close()
+	tmpFile.Write(goregular.TTF)
+	tmpFile.Close()
+	defer os.Remove(tmpFile.Name())
 
-	measurer := &GoFontMeasurer{face: face}
+	f, err := gocanvas.LoadFontFile(tmpFile.Name())
+	if err != nil {
+		panic(fmt.Sprintf("LoadFontFile: %v", err))
+	}
+
+	faceText, err := f.NewFace(fontSize)
+	if err != nil {
+		panic(fmt.Sprintf("NewFace: %v", err))
+	}
+	faceTitle, err := f.NewFace(16)
+	if err != nil {
+		panic(fmt.Sprintf("NewFace: %v", err))
+	}
+	faceFooter, err := f.NewFace(10)
+	if err != nil {
+		panic(fmt.Sprintf("NewFace: %v", err))
+	}
+
+	// Create a measurement canvas.
+	measureCanvas := gocanvas.New(1, 1)
+	measureCanvas.SetFont(faceText)
+
+	measurer := &CanvasMeasurer{canvas: measureCanvas}
 	engine := gopretext.NewEngine(measurer)
 	fontStr := fmt.Sprintf("%.0fpx GoRegular", fontSize)
 	prepared := engine.PrepareWithSegments(text, fontStr)
@@ -175,64 +177,57 @@ func main() {
 	}
 
 	// Draw everything.
-	dc := gg.NewContext(int(canvasW), int(canvasH))
-
-	// White background.
-	dc.SetColor(color.White)
-	dc.Clear()
+	c := gocanvas.New(int(canvasW), int(canvasH))
 
 	// Title.
-	titleFace, _ := opentype.NewFace(otFont, &opentype.FaceOptions{
-		Size: 16, DPI: 72, Hinting: font.HintingFull,
-	})
-	dc.SetFontFace(titleFace)
-	dc.SetColor(color.NRGBA{R: 0x33, G: 0x33, B: 0x33, A: 0xFF})
-	dc.DrawStringAnchored("Two-Column Layout with Obstacle", canvasW/2, 28, 0.5, 0.5)
+	c.SetFont(faceTitle)
+	c.SetFillColor(gocanvas.RGB(0x33, 0x33, 0x33))
+	c.SetTextAlign(gocanvas.TextAlignCenter)
+	c.SetTextBaseline(gocanvas.TextBaselineMiddle)
+	c.FillText("Two-Column Layout with Obstacle", canvasW/2, 28)
 
 	// Column outlines (light gray).
-	dc.SetColor(color.NRGBA{R: 0xCC, G: 0xCC, B: 0xCC, A: 0xFF})
-	dc.SetLineWidth(1)
-	dc.DrawRectangle(leftColX, topY, leftColW, bottomY-topY)
-	dc.Stroke()
-	dc.DrawRectangle(rightColX, topY, rightColW, bottomY-topY)
-	dc.Stroke()
+	c.SetStrokeColor(gocanvas.RGB(0xCC, 0xCC, 0xCC))
+	c.SetLineWidth(1)
+	c.StrokeRect(leftColX, topY, leftColW, bottomY-topY)
+	c.StrokeRect(rightColX, topY, rightColW, bottomY-topY)
 
 	// Circle obstacle: fill then stroke.
-	dc.SetColor(color.NRGBA{R: 0xFF, G: 0xF3, B: 0xE0, A: 0xFF}) // light orange fill
-	dc.DrawCircle(circleCX, circleCY, circleR)
-	dc.Fill()
-	dc.SetColor(color.NRGBA{R: 0xFF, G: 0x98, B: 0x00, A: 0xFF}) // orange stroke
-	dc.SetLineWidth(2)
-	dc.DrawCircle(circleCX, circleCY, circleR)
-	dc.Stroke()
+	c.SetFillColor(gocanvas.RGB(0xFF, 0xF3, 0xE0)) // light orange fill
+	c.BeginPath()
+	c.Arc(circleCX, circleCY, circleR, 0, 2*math.Pi)
+	c.Fill()
+	c.SetStrokeColor(gocanvas.RGB(0xFF, 0x98, 0x00)) // orange stroke
+	c.SetLineWidth(2)
+	c.BeginPath()
+	c.Arc(circleCX, circleCY, circleR, 0, 2*math.Pi)
+	c.Stroke()
 
 	// Draw text lines.
-	textFace, _ := opentype.NewFace(otFont, &opentype.FaceOptions{
-		Size: fontSize, DPI: 72, Hinting: font.HintingFull,
-	})
-	dc.SetFontFace(textFace)
+	c.SetFont(faceText)
+	c.SetTextAlign(gocanvas.TextAlignLeft)
+	c.SetTextBaseline(gocanvas.TextBaselineAlphabetic)
 
-	leftColor := color.NRGBA{R: 0x15, G: 0x65, B: 0xC0, A: 0xFF}  // blue
-	rightColor := color.NRGBA{R: 0x2E, G: 0x7D, B: 0x32, A: 0xFF} // green
+	leftColor := gocanvas.RGB(0x15, 0x65, 0xC0)  // blue
+	rightColor := gocanvas.RGB(0x2E, 0x7D, 0x32) // green
 
 	for _, l := range lines {
 		if l.column == 0 {
-			dc.SetColor(leftColor)
+			c.SetFillColor(leftColor)
 		} else {
-			dc.SetColor(rightColor)
+			c.SetFillColor(rightColor)
 		}
-		dc.DrawString(l.text, l.x, l.y+lineHeight*0.75)
+		c.FillText(l.text, l.x, l.y+lineHeight*0.75)
 	}
 
 	// Footer.
-	footerFace, _ := opentype.NewFace(otFont, &opentype.FaceOptions{
-		Size: 10, DPI: 72, Hinting: font.HintingFull,
-	})
-	dc.SetFontFace(footerFace)
-	dc.SetColor(color.NRGBA{R: 0x99, G: 0x99, B: 0x99, A: 0xFF})
-	dc.DrawStringAnchored("Generated with gopretext LayoutNextLine", canvasW/2, canvasH-10, 0.5, 0.5)
+	c.SetFont(faceFooter)
+	c.SetFillColor(gocanvas.RGB(0x99, 0x99, 0x99))
+	c.SetTextAlign(gocanvas.TextAlignCenter)
+	c.SetTextBaseline(gocanvas.TextBaselineMiddle)
+	c.FillText("Generated with gopretext LayoutNextLine", canvasW/2, canvasH-10)
 
-	if err := dc.SavePNG("multicolumn.png"); err != nil {
+	if err := c.SavePNG("multicolumn.png"); err != nil {
 		panic(err)
 	}
 	fmt.Println("Generated multicolumn.png")

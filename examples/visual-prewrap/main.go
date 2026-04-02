@@ -3,35 +3,20 @@ package main
 import (
 	"fmt"
 	"math"
+	"os"
 
-	"github.com/fogleman/gg"
-	"github.com/golang/freetype/truetype"
+	"github.com/iceisfun/gocanvas"
 	"github.com/iceisfun/gopretext"
-	"golang.org/x/image/font"
 	"golang.org/x/image/font/gofont/gomono"
-	"golang.org/x/image/font/opentype"
-	"golang.org/x/image/math/fixed"
 )
 
-// MonoMeasurer implements gopretext.TextMeasurer using an opentype monospace face.
-type MonoMeasurer struct {
-	face *opentype.Face
+// CanvasMeasurer implements gopretext.TextMeasurer using a gocanvas canvas.
+type CanvasMeasurer struct {
+	canvas *gocanvas.Canvas
 }
 
-func (m MonoMeasurer) MeasureText(text string, fontStr string) float64 {
-	var advance fixed.Int26_6
-	prev := rune(-1)
-	for _, r := range text {
-		if prev >= 0 {
-			advance += m.face.Kern(prev, r)
-		}
-		a, ok := m.face.GlyphAdvance(r)
-		if ok {
-			advance += a
-		}
-		prev = r
-	}
-	return float64(advance) / 64.0
+func (m *CanvasMeasurer) MeasureText(text string, _ string) float64 {
+	return m.canvas.MeasureText(text).Width
 }
 
 func main() {
@@ -47,52 +32,39 @@ func main() {
 
 	codeText := "func fibonacci(n int) int {\n\tif n <= 1 {\n\t\treturn n\n\t}\n\treturn fibonacci(n-1) + fibonacci(n-2)\n}\n\nfunc main() {\n\tfor i := range 10 {\n\t\tfmt.Println(fibonacci(i))\n\t}\n}"
 
-	// Parse Go Mono font.
-	otFont, err := opentype.Parse(gomono.TTF)
+	// Write the embedded font to a temp file for gocanvas.
+	tmpFile, err := os.CreateTemp("", "gomono-*.ttf")
 	if err != nil {
-		panic(fmt.Sprintf("opentype.Parse: %v", err))
+		panic(fmt.Sprintf("CreateTemp: %v", err))
 	}
-	faceIface, err := opentype.NewFace(otFont, &opentype.FaceOptions{
-		Size:    fontSize,
-		DPI:     72,
-		Hinting: font.HintingFull,
-	})
+	tmpFile.Write(gomono.TTF)
+	tmpFile.Close()
+	defer os.Remove(tmpFile.Name())
+
+	f, err := gocanvas.LoadFontFile(tmpFile.Name())
 	if err != nil {
-		panic(fmt.Sprintf("opentype.NewFace: %v", err))
+		panic(fmt.Sprintf("LoadFontFile: %v", err))
 	}
-	defer faceIface.Close()
-	face := faceIface.(*opentype.Face)
 
-	// truetype face for gg drawing.
-	ttFont, err := truetype.Parse(gomono.TTF)
+	faceCode, err := f.NewFace(fontSize)
 	if err != nil {
-		panic(fmt.Sprintf("truetype.Parse: %v", err))
+		panic(fmt.Sprintf("NewFace: %v", err))
 	}
-	ttCodeFace := truetype.NewFace(ttFont, &truetype.Options{
-		Size:    fontSize,
-		DPI:     72,
-		Hinting: font.HintingFull,
-	})
-	defer ttCodeFace.Close()
+	faceLineNum, err := f.NewFace(11)
+	if err != nil {
+		panic(fmt.Sprintf("NewFace: %v", err))
+	}
+	faceTitle, err := f.NewFace(12)
+	if err != nil {
+		panic(fmt.Sprintf("NewFace: %v", err))
+	}
 
-	ttLineNumFace := truetype.NewFace(ttFont, &truetype.Options{
-		Size:    11,
-		DPI:     72,
-		Hinting: font.HintingFull,
-	})
-	defer ttLineNumFace.Close()
-
-	// Sans face for the top bar title (use Go Regular via gomono's truetype).
-	// We'll just reuse the mono font for the title since we only have gomono.
-	ttTitleFace := truetype.NewFace(ttFont, &truetype.Options{
-		Size:    12,
-		DPI:     72,
-		Hinting: font.HintingFull,
-	})
-	defer ttTitleFace.Close()
+	// Create a measurement canvas.
+	measureCanvas := gocanvas.New(1, 1)
+	measureCanvas.SetFont(faceCode)
 
 	// Set up gopretext engine with pre-wrap mode.
-	measurer := MonoMeasurer{face: face}
+	measurer := &CanvasMeasurer{canvas: measureCanvas}
 	engine := gopretext.NewEngine(measurer)
 	fontStr := fmt.Sprintf("%.0fpx GoMono", fontSize)
 
@@ -110,52 +82,60 @@ func main() {
 	codeAreaH := padY + float64(result.LineCount)*lineHeight + padY
 	canvasH := topBarH + codeAreaH
 
-	dc := gg.NewContext(int(canvasW), int(math.Ceil(canvasH)))
+	c := gocanvas.New(int(canvasW), int(math.Ceil(canvasH)))
 
 	// Dark background.
-	dc.SetHexColor("#1E1E1E")
-	dc.Clear()
+	c.SetFillColor(gocanvas.Hex("#1E1E1E"))
+	c.FillRect(0, 0, canvasW, canvasH)
 
 	// Top bar.
-	dc.SetHexColor("#2D2D2D")
-	dc.DrawRectangle(0, 0, canvasW, topBarH)
-	dc.Fill()
+	c.SetFillColor(gocanvas.Hex("#2D2D2D"))
+	c.FillRect(0, 0, canvasW, topBarH)
 
-	dc.SetFontFace(ttTitleFace)
-	dc.SetHexColor("#CCCCCC")
-	dc.DrawStringAnchored("editor.go \u2014 pre-wrap mode", canvasW/2, topBarH/2, 0.5, 0.4)
+	c.SetFont(faceTitle)
+	c.SetFillColor(gocanvas.Hex("#CCCCCC"))
+	c.SetTextAlign(gocanvas.TextAlignCenter)
+	c.SetTextBaseline(gocanvas.TextBaselineMiddle)
+	c.FillText("editor.go \u2014 pre-wrap mode", canvasW/2, topBarH/2)
 
 	// Tab stop marker vertical lines.
 	codeStartX := gutterW + padX
-	dc.SetHexColor("#333333")
-	dc.SetLineWidth(0.5)
+	c.SetStrokeColor(gocanvas.Hex("#333333"))
+	c.SetLineWidth(0.5)
 	for x := codeStartX + tabStop; x < canvasW-padX; x += tabStop {
-		dc.DrawLine(x, topBarH, x, canvasH)
-		dc.Stroke()
+		c.BeginPath()
+		c.MoveTo(x, topBarH)
+		c.LineTo(x, canvasH)
+		c.Stroke()
 	}
 
 	// Gutter separator.
-	dc.SetHexColor("#333333")
-	dc.SetLineWidth(1)
-	dc.DrawLine(gutterW, topBarH, gutterW, canvasH)
-	dc.Stroke()
+	c.SetStrokeColor(gocanvas.Hex("#333333"))
+	c.SetLineWidth(1)
+	c.BeginPath()
+	c.MoveTo(gutterW, topBarH)
+	c.LineTo(gutterW, canvasH)
+	c.Stroke()
 
 	// Draw lines.
+	c.SetTextBaseline(gocanvas.TextBaselineAlphabetic)
 	for i, line := range result.Lines {
 		lineY := topBarH + padY + float64(i)*lineHeight + lineHeight*0.75
 
 		// Line number.
-		dc.SetFontFace(ttLineNumFace)
-		dc.SetHexColor("#858585")
-		dc.DrawStringAnchored(fmt.Sprintf("%d", i+1), gutterW-6, lineY, 1, 0.4)
+		c.SetFont(faceLineNum)
+		c.SetFillColor(gocanvas.Hex("#858585"))
+		c.SetTextAlign(gocanvas.TextAlignRight)
+		c.FillText(fmt.Sprintf("%d", i+1), gutterW-6, lineY)
 
 		// Code text.
-		dc.SetFontFace(ttCodeFace)
-		dc.SetHexColor("#D4D4D4")
-		dc.DrawString(line.Text, codeStartX, lineY)
+		c.SetFont(faceCode)
+		c.SetFillColor(gocanvas.Hex("#D4D4D4"))
+		c.SetTextAlign(gocanvas.TextAlignLeft)
+		c.FillText(line.Text, codeStartX, lineY)
 	}
 
-	if err := dc.SavePNG("prewrap-editor.png"); err != nil {
+	if err := c.SavePNG("prewrap-editor.png"); err != nil {
 		panic(fmt.Sprintf("SavePNG: %v", err))
 	}
 	fmt.Printf("Generated prewrap-editor.png (%d lines)\n", result.LineCount)

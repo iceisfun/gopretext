@@ -3,28 +3,20 @@ package main
 import (
 	"fmt"
 	"math"
+	"os"
 
-	"github.com/fogleman/gg"
-	"github.com/golang/freetype/truetype"
+	"github.com/iceisfun/gocanvas"
 	"github.com/iceisfun/gopretext"
-	"golang.org/x/image/font"
 	"golang.org/x/image/font/gofont/goregular"
-	"golang.org/x/image/font/opentype"
-	"golang.org/x/image/math/fixed"
 )
 
-// GoFontMeasurer implements gopretext.TextMeasurer using an opentype font face.
-type GoFontMeasurer struct {
-	face font.Face
+// CanvasMeasurer implements gopretext.TextMeasurer using a gocanvas canvas.
+type CanvasMeasurer struct {
+	canvas *gocanvas.Canvas
 }
 
-func (m *GoFontMeasurer) MeasureText(text string, _ string) float64 {
-	advance := font.MeasureString(m.face, text)
-	return fixedToFloat(advance)
-}
-
-func fixedToFloat(v fixed.Int26_6) float64 {
-	return float64(v) / 64.0
+func (m *CanvasMeasurer) MeasureText(text string, _ string) float64 {
+	return m.canvas.MeasureText(text).Width
 }
 
 func main() {
@@ -37,50 +29,39 @@ func main() {
 		lineNumW   = 24.0
 	)
 
-	// Parse the Go Regular font for use with both gg and gopretext.
-	otFont, err := opentype.Parse(goregular.TTF)
+	// Write the embedded font to a temp file for gocanvas.
+	tmpFile, err := os.CreateTemp("", "goregular-*.ttf")
 	if err != nil {
-		panic(fmt.Sprintf("opentype.Parse: %v", err))
+		panic(fmt.Sprintf("CreateTemp: %v", err))
 	}
-	face, err := opentype.NewFace(otFont, &opentype.FaceOptions{
-		Size:    fontSize,
-		DPI:     72,
-		Hinting: font.HintingFull,
-	})
+	tmpFile.Write(goregular.TTF)
+	tmpFile.Close()
+	defer os.Remove(tmpFile.Name())
+
+	f, err := gocanvas.LoadFontFile(tmpFile.Name())
 	if err != nil {
-		panic(fmt.Sprintf("opentype.NewFace: %v", err))
+		panic(fmt.Sprintf("LoadFontFile: %v", err))
 	}
-	defer face.Close()
 
-	// truetype face for gg (it needs *truetype.Font for SetFontFace).
-	ttFont, err := truetype.Parse(goregular.TTF)
+	faceText, err := f.NewFace(fontSize)
 	if err != nil {
-		panic(fmt.Sprintf("truetype.Parse: %v", err))
+		panic(fmt.Sprintf("NewFace: %v", err))
 	}
-	ttFace := truetype.NewFace(ttFont, &truetype.Options{
-		Size:    fontSize,
-		DPI:     72,
-		Hinting: font.HintingFull,
-	})
-	defer ttFace.Close()
+	faceLabel, err := f.NewFace(11)
+	if err != nil {
+		panic(fmt.Sprintf("NewFace: %v", err))
+	}
+	faceLineNum, err := f.NewFace(10)
+	if err != nil {
+		panic(fmt.Sprintf("NewFace: %v", err))
+	}
 
-	// Small font for labels and line numbers.
-	ttLabelFace := truetype.NewFace(ttFont, &truetype.Options{
-		Size:    11,
-		DPI:     72,
-		Hinting: font.HintingFull,
-	})
-	defer ttLabelFace.Close()
+	// Create a temporary canvas for measurement.
+	measureCanvas := gocanvas.New(1, 1)
+	measureCanvas.SetFont(faceText)
 
-	ttLineNumFace := truetype.NewFace(ttFont, &truetype.Options{
-		Size:    10,
-		DPI:     72,
-		Hinting: font.HintingFull,
-	})
-	defer ttLineNumFace.Close()
-
-	// Set up the gopretext engine with the real font measurer.
-	measurer := &GoFontMeasurer{face: face}
+	// Set up the gopretext engine with the canvas measurer.
+	measurer := &CanvasMeasurer{canvas: measureCanvas}
 	engine := gopretext.NewEngine(measurer)
 
 	text := "The quick brown fox jumps over the lazy dog. Performance is critical " +
@@ -94,11 +75,11 @@ func main() {
 	prepared := engine.PrepareWithSegments(text, fontStr)
 
 	type block struct {
-		width      float64
-		lines      []gopretext.LayoutLine
-		lineCount  int
-		height     float64
-		blockH     float64 // total block height including padding
+		width     float64
+		lines     []gopretext.LayoutLine
+		lineCount int
+		height    float64
+		blockH    float64 // total block height including padding
 	}
 
 	var blocks []block
@@ -118,19 +99,17 @@ func main() {
 	}
 
 	canvasH := totalH
-	dc := gg.NewContext(int(canvasW), int(math.Ceil(canvasH)))
-
-	// White background.
-	dc.SetRGB(1, 1, 1)
-	dc.Clear()
+	c := gocanvas.New(int(canvasW), int(math.Ceil(canvasH)))
 
 	y := margin
 	for _, b := range blocks {
 		// Label above the container.
-		dc.SetFontFace(ttLabelFace)
-		dc.SetRGB(0.3, 0.3, 0.3)
+		c.SetFont(faceLabel)
+		c.SetFillColor(gocanvas.RGB(77, 77, 77))
+		c.SetTextAlign(gocanvas.TextAlignLeft)
+		c.SetTextBaseline(gocanvas.TextBaselineMiddle)
 		label := fmt.Sprintf("Width: %.0fpx \u2192 %d lines, height: %.0fpx", b.width, b.lineCount, b.height)
-		dc.DrawStringAnchored(label, margin, y+labelH*0.75, 0, 0.5)
+		c.FillText(label, margin, y+labelH*0.5)
 		y += labelH + 4
 
 		boxX := margin + lineNumW
@@ -139,44 +118,47 @@ func main() {
 		boxH := float64(b.lineCount)*lineHeight + 8
 
 		// Light gray container rectangle.
-		dc.SetRGB(0.941, 0.941, 0.941) // #f0f0f0
-		dc.DrawRectangle(boxX, boxY, boxW, boxH)
-		dc.Fill()
+		c.SetFillColor(gocanvas.RGB(240, 240, 240))
+		c.FillRect(boxX, boxY, boxW, boxH)
 
 		// Draw each line of text.
+		c.SetTextBaseline(gocanvas.TextBaselineAlphabetic)
 		for i, line := range b.lines {
 			lineY := boxY + 4 + float64(i)*lineHeight + lineHeight*0.75
 
 			// Line number in the left margin.
-			dc.SetFontFace(ttLineNumFace)
-			dc.SetRGB(0.6, 0.6, 0.6)
-			dc.DrawStringAnchored(fmt.Sprintf("%d", i+1), boxX-4, lineY, 1, 0.5)
+			c.SetFont(faceLineNum)
+			c.SetFillColor(gocanvas.RGB(153, 153, 153))
+			c.SetTextAlign(gocanvas.TextAlignRight)
+			c.FillText(fmt.Sprintf("%d", i+1), boxX-4, lineY)
 
 			// Text content.
-			dc.SetFontFace(ttFace)
-			dc.SetRGB(0.1, 0.1, 0.1)
-			dc.DrawString(line.Text, boxX+4, lineY)
+			c.SetFont(faceText)
+			c.SetFillColor(gocanvas.RGB(26, 26, 26))
+			c.SetTextAlign(gocanvas.TextAlignLeft)
+			c.FillText(line.Text, boxX+4, lineY)
 
 			// Red line-break boundary at the bottom of each line (except last).
 			if i < len(b.lines)-1 {
 				breakY := boxY + 4 + float64(i+1)*lineHeight
-				dc.SetRGB(0.9, 0.2, 0.2)
-				dc.SetLineWidth(0.5)
-				dc.DrawLine(boxX, breakY, boxX+boxW, breakY)
-				dc.Stroke()
+				c.SetStrokeColor(gocanvas.RGB(230, 51, 51))
+				c.SetLineWidth(0.5)
+				c.BeginPath()
+				c.MoveTo(boxX, breakY)
+				c.LineTo(boxX+boxW, breakY)
+				c.Stroke()
 			}
 		}
 
 		// Container outline.
-		dc.SetRGB(0.8, 0.8, 0.8)
-		dc.SetLineWidth(1)
-		dc.DrawRectangle(boxX, boxY, boxW, boxH)
-		dc.Stroke()
+		c.SetStrokeColor(gocanvas.RGB(204, 204, 204))
+		c.SetLineWidth(1)
+		c.StrokeRect(boxX, boxY, boxW, boxH)
 
 		y += boxH + margin
 	}
 
-	if err := dc.SavePNG("wrap-comparison.png"); err != nil {
+	if err := c.SavePNG("wrap-comparison.png"); err != nil {
 		panic(fmt.Sprintf("SavePNG: %v", err))
 	}
 	fmt.Println("Generated wrap-comparison.png")
