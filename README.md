@@ -133,11 +133,45 @@ Two-phase design:
 1. **Prepare** (expensive, once) — segments text via word boundaries, measures each segment, caches widths, computes grapheme breakpoints for overflow-wrap
 2. **Layout** (cheap, on resize) — pure arithmetic on cached widths, no measurement calls
 
-The `Engine` struct holds the measurer, profile, and caches. It is not safe for concurrent use.
+The `Engine` struct holds the measurer, profile, and caches. Use `WithConcurrency()` to enable goroutine-safe `Prepare` calls.
+
+## FitText
+
+Find the largest font size that fits text in a box:
+
+```go
+result := engine.FitText("PRICE TAG", gopretext.FitConstraints{
+    MaxWidth:  300,
+    MaxHeight: 80,
+    MaxLines:  1,
+    Font:      func(s float64) string { return fmt.Sprintf("%.1fpx bold Helvetica", s) },
+})
+// result.FontSize, result.Prepared ready to render
+```
+
+## Lua Bindings
+
+The `luapretext` subpackage provides Lua bindings via [golua](https://github.com/iceisfun/golua):
+
+```go
+import "github.com/iceisfun/gopretext/luapretext"
+
+luapretext.Open(v) // registers "pretext" global
+```
+
+```lua
+local engine = pretext.new_fake()
+local p = engine:prepare_with_segments("hello world", "16px Inter")
+local r = engine:layout_with_lines(p, 200, 19)
+for _, line in ipairs(r.lines) do print(line.text) end
+```
+
+See [luapretext/README.md](luapretext/README.md) for the full Lua API reference.
 
 ## Dependencies
 
 - [github.com/rivo/uniseg](https://github.com/rivo/uniseg) — Unicode word and grapheme segmentation
+- [github.com/iceisfun/golua](https://github.com/iceisfun/golua) — Lua bindings (optional, via luapretext subpackage)
 
 ## License
 
