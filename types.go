@@ -105,6 +105,7 @@ type PreparedText struct {
 	discretionaryHyphenWidth float64
 	tabStopAdvance       float64
 	chunks               []preparedLineChunk
+	segments             []string // only populated internally when includeSegments=true
 }
 
 // PreparedTextWithSegments extends PreparedText with the segment text array,
